@@ -1,64 +1,69 @@
-import os, json, urllib.request
+import os
+import statscc
 from flask import Flask
+from statscc import StatsCC, SiegeConfig
 
 app = Flask(__name__)
 
-TIERS = ["Copper", "Bronze", "Silver", "Gold", "Platinum", "Emerald", "Diamond", "Champion"]
-ROMAN = {1: "I", 2: "II", 3: "III", 4: "IV", 5: "V"}
 
-def rank_name(rank_id):
-    if rank_id <= 0:
-        return "Unranked"
-    rank_id = min(rank_id, 40)
-    tier = TIERS[(rank_id - 1) // 5]
-    division = 5 - ((rank_id - 1) % 5)
-    return f"{tier} {ROMAN[division]}"
+def pick(obj, *names):
+    for n in names:
+        v = getattr(obj, n, None)
+        if v is not None:
+            return v
+    return None
 
-def rank_name_from_rp(rp):
-    if rp < 1000:
-        return "Unranked"
-    return rank_name(min((rp - 1000) // 100 + 1, 40))
 
-def fetch():
-    req = urllib.request.Request(
-        os.environ["ARENYZE_URL"],
-        headers={"api-key": os.environ["ARENYZE_KEY"], "User-Agent": "Mozilla/5.0"},
-    )
-    with urllib.request.urlopen(req, timeout=9) as r:
-        return json.load(r)
+def fields(obj):
+    try:
+        return sorted(obj.model_dump().keys())
+    except Exception:
+        return sorted(vars(obj).keys())
+
+
+def rank_text(config, slug):
+    if slug is None:
+        return None
+    info = config.rank(slug)
+    return getattr(info, "display", None) or str(slug)
+
 
 @app.route("/")
 @app.route("/api/rank")
 def rank():
-    name = os.environ.get("PLAYER_NAME", "Unavailable")
+    name = os.environ.get("PLAYER_NAME", "Player")
     display = os.environ.get("DISPLAY_NAME", "Player")
+    secs = int(os.environ.get("CACHE_SECONDS", "60"))
+    ok_cache = f"public, s-maxage={secs}" if secs > 0 else "no-store"
     try:
-        fs = fetch()["fullStats"]
+        with StatsCC() as client:  # reads STATSCC_API_KEY
+            config = SiegeConfig.from_entity(client.config.get())
+            profile = client.profiles.get(os.environ["PROFILE_ID"])
 
-        # current rank
-        latest = None
-        for fam in fs["platform_families_full_profiles"]:
-            for board in fam["board_ids_full_profiles"]:
-                for fp in board["full_profiles"]:
-                    if latest is None or fp.get("season_id", 0) > latest.get("season_id", 0):
-                        latest = fp
-        cur = latest["profile"]
+        records = profile.ranked_season_records
+        current = records.get(config.data.constants.slugs.current_season)
+        if current is None:
+            return "No ranked data this season yet", 200, {"Cache-Control": "no-store"}
 
-        # peak
-        peak_rp = cur["max_rank_points"]
-        for seg in fs["data"]["segments"]:
-            if seg.get("type") != "season":
-                continue
-            if seg.get("metadata", {}).get("rankType") != "rp":
-                continue
-            v = seg.get("stats", {}).get("maxRankPoints", {}).get("value", 0)
-            peak_rp = max(peak_rp, v)
+        cur_rank = rank_text(config, pick(current, "rank"))
+        cur_rp = pick(current, "rank_points", "rp", "points")
 
-        text = (f"{display}'s current rank: {rank_name(cur['rank'])} ({cur['rank_points']:,} RP), "
-                f"{display}'s peak rank: {rank_name_from_rp(peak_rp)}, (Tracker: {name})")
-        return text, 200, {
-            "Content-Type": "text/plain; charset=utf-8",
-            "Cache-Control": "no-store",
-        }
+        best_rp, best_rank = 0, None
+        for rec in records.values():
+            rp = pick(rec, "max_rank_points", "max_rp") or 0
+            if rp > best_rp:
+                best_rp, best_rank = rp, pick(rec, "max_rank")
+        peak = rank_text(config, best_rank)
+
+        if cur_rank is None or cur_rp is None or peak is None:
+            return ("Couldn't read fields. Record fields: " + ", ".join(fields(current)),
+                    200, {"Cache-Control": "no-store"})
+
+        text = (f"{display}'s current rank: {cur_rank} ({int(cur_rp):,} RP), "
+                f"{display}'s Peak rank: {peak}, (Tracker: {name})")
+        return text, 200, {"Content-Type": "text/plain; charset=utf-8",
+                           "Cache-Control": ok_cache}
+    except statscc.APIError as e:
+        return f"Error: {e.status} {e.kind}", 200, {"Cache-Control": "no-store"}
     except Exception as e:
         return f"Error: {e!r}", 200, {"Cache-Control": "no-store"}
