@@ -1,4 +1,6 @@
 import os
+from itertools import chain
+
 import statscc
 from flask import Flask
 from statscc import StatsCC, SiegeConfig
@@ -14,18 +16,22 @@ def pick(obj, *names):
     return None
 
 
-def fields(obj):
-    try:
-        return sorted(obj.model_dump().keys())
-    except Exception:
-        return sorted(vars(obj).keys())
-
-
 def rank_text(config, slug):
     if slug is None:
         return None
     info = config.rank(slug)
     return getattr(info, "display", None) or str(slug)
+
+
+def current_text(config, records, season):
+    rec = (records or {}).get(season)
+    if rec is None:
+        return "Unranked"
+    slug = pick(rec, "rank")
+    rp = pick(rec, "rank_points")
+    if slug is None or rp is None or int(rp) <= 0:
+        return "Unranked"
+    return f"{rank_text(config, slug)} ({int(rp):,} RP)"
 
 
 @app.route("/")
@@ -40,54 +46,26 @@ def rank():
             config = SiegeConfig.from_entity(client.config.get())
             profile = client.profiles.get(os.environ["PROFILE_ID"])
 
-        records = profile.ranked_season_records
-        current = records.get(config.data.constants.slugs.current_season)
-        if current is None:
-            return "No ranked data this season yet", 200, {"Cache-Control": "no-store"}
+        season = config.data.constants.slugs.current_season
+        flex = profile.ranked_season_records or {}
+        solo = profile.ranked_solo_season_records or {}
 
-        cur_rank = rank_text(config, pick(current, "rank"))
-        cur_rp = pick(current, "rank_points", "rp", "points")
+        solo_now = current_text(config, solo, season)
+        flex_now = current_text(config, flex, season)
 
-        best_rp, best_rank = 0, None
-        for rec in records.values():
-            rp = pick(rec, "max_rank_points", "max_rp") or 0
+        best_rp, best_slug = 0, None
+        for rec in chain(flex.values(), solo.values()):
+            rp = pick(rec, "max_rank_points") or 0
             if rp > best_rp:
-                best_rp, best_rank = rp, pick(rec, "max_rank")
-        peak = rank_text(config, best_rank)
+                best_rp, best_slug = rp, pick(rec, "max_rank")
+        peak = rank_text(config, best_slug) or "Unranked"
 
-        if cur_rank is None or cur_rp is None or peak is None:
-            return ("Couldn't read fields. Record fields: " + ", ".join(fields(current)),
-                    200, {"Cache-Control": "no-store"})
-
-        text = (f"{display}'s current rank: {cur_rank} ({int(cur_rp):,} RP), "
+        text = (f"{display}'s Solo/Duo rank: {solo_now}, "
+                f"{display}'s Flex rank: {flex_now}, "
                 f"{display}'s Peak rank: {peak}, (Tracker: {name})")
         return text, 200, {"Content-Type": "text/plain; charset=utf-8",
                            "Cache-Control": ok_cache}
-    except statscc.ValidationError as e:
-        return f"Validation error: {e.issues}", 200, {"Cache-Control": "no-store"}
     except statscc.APIError as e:
         return f"Error: {e.status} {e.kind}", 200, {"Cache-Control": "no-store"}
-    except Exception as e:
-        return f"Error: {e!r}", 200, {"Cache-Control": "no-store"}
-
-
-@app.route("/debug")
-def debug():
-    try:
-        with StatsCC() as client:
-            profile = client.profiles.get(os.environ["PROFILE_ID"])
-        lines = []
-        for k, v in profile.model_dump().items():
-            if isinstance(v, dict):
-                lines.append(f"{k}: dict, keys = {list(v.keys())[:8]}")
-                first = next(iter(v.values()), None)
-                if isinstance(first, dict):
-                    lines.append(f"    fields of first value = {list(first.keys())}")
-            elif isinstance(v, list):
-                lines.append(f"{k}: list, length {len(v)}")
-            else:
-                lines.append(f"{k}: {type(v).__name__}")
-        return "\n".join(lines), 200, {"Content-Type": "text/plain; charset=utf-8",
-                                       "Cache-Control": "no-store"}
     except Exception as e:
         return f"Error: {e!r}", 200, {"Cache-Control": "no-store"}
