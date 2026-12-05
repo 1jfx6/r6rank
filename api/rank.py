@@ -60,7 +60,7 @@ def rank():
                 best_rp, best_slug = rp, pick(rec, "max_rank")
         peak = rank_text(config, best_slug) or "Unranked"
 
-        text = (f"{display}'s Solo/Duo rank: {solo_now}, "
+        text = (f"{display}'s S/D rank: {solo_now}, "
                 f"{display}'s Flex rank: {flex_now}, "
                 f"{display}'s Peak rank: {peak}, (Tracker: {name})")
         return text, 200, {"Content-Type": "text/plain; charset=utf-8",
