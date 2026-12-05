@@ -62,7 +62,7 @@ def rank():
 
         text = (f"{display}'s S/D rank: {solo_now}, "
                 f"{display}'s Flex rank: {flex_now}, "
-                f"{display}'s Peak rank: {peak}, (Tracker: {name})")
+                f"{display}'s Peak rank: {peak}, (Tracker: {name} | stats.cc)")
         return text, 200, {"Content-Type": "text/plain; charset=utf-8",
                            "Cache-Control": ok_cache}
     except statscc.APIError as e:
