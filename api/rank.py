@@ -63,6 +63,8 @@ def rank():
                 f"{display}'s Peak rank: {peak}, (Tracker: {name})")
         return text, 200, {"Content-Type": "text/plain; charset=utf-8",
                            "Cache-Control": ok_cache}
+    except statscc.ValidationError as e:
+        return f"Validation error: {e.issues}", 200, {"Cache-Control": "no-store"}
     except statscc.APIError as e:
         return f"Error: {e.status} {e.kind}", 200, {"Cache-Control": "no-store"}
     except Exception as e:
