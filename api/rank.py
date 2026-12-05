@@ -69,3 +69,25 @@ def rank():
         return f"Error: {e.status} {e.kind}", 200, {"Cache-Control": "no-store"}
     except Exception as e:
         return f"Error: {e!r}", 200, {"Cache-Control": "no-store"}
+
+
+@app.route("/debug")
+def debug():
+    try:
+        with StatsCC() as client:
+            profile = client.profiles.get(os.environ["PROFILE_ID"])
+        lines = []
+        for k, v in profile.model_dump().items():
+            if isinstance(v, dict):
+                lines.append(f"{k}: dict, keys = {list(v.keys())[:8]}")
+                first = next(iter(v.values()), None)
+                if isinstance(first, dict):
+                    lines.append(f"    fields of first value = {list(first.keys())}")
+            elif isinstance(v, list):
+                lines.append(f"{k}: list, length {len(v)}")
+            else:
+                lines.append(f"{k}: {type(v).__name__}")
+        return "\n".join(lines), 200, {"Content-Type": "text/plain; charset=utf-8",
+                                       "Cache-Control": "no-store"}
+    except Exception as e:
+        return f"Error: {e!r}", 200, {"Cache-Control": "no-store"}
