@@ -3,10 +3,28 @@ from itertools import chain
 
 import statscc
 from flask import Flask
+from werkzeug.exceptions import HTTPException
 from statscc import StatsCC, SiegeConfig
 
 app = Flask(__name__)
 
+FRIENDLY = os.environ.get("ERROR_MESSAGE", "Rank info is unavailable right now, try again in a few minutes!")
+SHOW_ERRORS = os.environ.get("SHOW_ERRORS") == "1"
+
+
+def friendly(e):
+    print("rank error:", repr(e))  # actual error in vercel runtime
+    if SHOW_ERRORS:
+        return f"Error: {e!r}", 200, {"Cache-Control": "no-store"}
+    return FRIENDLY, 200, {"Content-Type": "text/plain; charset=utf-8",
+                           "Cache-Control": "no-store"}
+
+
+@app.errorhandler(Exception)
+def on_error(e):
+    if isinstance(e, HTTPException):
+        return e
+    return friendly(e)
 
 def pick(obj, *names):
     for n in names:
@@ -66,6 +84,9 @@ def rank():
         return text, 200, {"Content-Type": "text/plain; charset=utf-8",
                            "Cache-Control": ok_cache}
     except statscc.APIError as e:
-        return f"Error: {e.status} {e.kind}", 200, {"Cache-Control": "no-store"}
+        if getattr(e, "status", None) == 429:
+            print("rank error:", repr(e))
+            return "Rank lookups are maxed out for now, try again later!", 200, {"Cache-Control": "no-store"}
+        return friendly(e)
     except Exception as e:
-        return f"Error: {e!r}", 200, {"Cache-Control": "no-store"}
+        return friendly(e)
